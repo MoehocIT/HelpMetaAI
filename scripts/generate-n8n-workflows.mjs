@@ -94,36 +94,6 @@ const workflows = [
       ['Compose Suggested Response', `const ticketId = $json.ticketId || 'TCK'; const priority = $json.priority || 'Medium'; const slaEstimates = { Critical: '15 - 30 phút (Hỗ trợ khẩn cấp)', High: '1 - 2 giờ làm việc', Medium: '4 - 8 giờ làm việc', Low: '24 giờ làm việc' }; const slaText = slaEstimates[priority] || slaEstimates.Medium; const stepsText = Array.isArray($json.responseActionSteps) ? $json.responseActionSteps.join('\\n') : $json.responseGuidance; const suggestedResponse = \`\${$json.responseAcknowledgement}\\n\\n⏱ Thời gian phản hồi dự kiến: \${slaText}\\n\\n🛠 Các bước tự kiểm tra ban đầu:\\n\${stepsText}\\n\\n⚠️ Lưu ý bảo mật: Nhân viên IT tuyệt đối không bao giờ yêu cầu mật khẩu hoặc mã OTP của bạn.\`; return [{ json: { ...$json, suggestedResponse } }];`],
     ],
   },
-  {
-    id: 'WF07', slug: 'high-priority-alert', file: 'WF07_high-priority-alert.json', title: 'High Priority Alert', next: 'sla-monitoring',
-    steps: [
-      ['Check High Priority', `return [{ json: { ...$json, highPriority: $json.priority==='High' } }];`],
-      ['Build Alert Severity', `const severity=$json.priority==='High'?'critical':$json.priority==='Medium'?'normal':'low'; return [{ json: { ...$json, alertSeverity: severity } }];`],
-      ['Build Alert Recipients', `const recipients=$json.priority==='High'?['IT on-call','Support lead']:['Support queue']; return [{ json: { ...$json, alertRecipients: recipients } }];`],
-      ['Build Alert Message', `return [{ json: { ...$json, alertMessage: 'Ticket ' + $json.ticketId + ' - ' + ($json.priority||'Unrated') + ' - ' + $json.title } }];`],
-      ['Prepare Alert Delivery Status', `return [{ json: { ...$json, alert: { required: $json.highPriority, sent: false, severity: $json.alertSeverity, recipients: $json.alertRecipients, message: $json.alertMessage, note: 'Configure an email/chat node and credentials to deliver alerts.' } } }];`],
-    ],
-  },
-  {
-    id: 'WF08', slug: 'sla-monitoring', file: 'WF08_sla-monitoring.json', title: 'SLA Monitoring', next: 'audit-log',
-    steps: [
-      ['Set SLA Target', `const hours={High:4,Medium:24,Low:72}; const targetHours=hours[$json.priority]??24; return [{ json: { ...$json, slaTargetHours: targetHours } }];`],
-      ['Parse Ticket Creation Time', `const createdAt=new Date($json.createdAt??Date.now()); return [{ json: { ...$json, slaCreatedAt: Number.isNaN(createdAt.getTime())?new Date().toISOString():createdAt.toISOString() } }];`],
-      ['Calculate SLA Due Time', `const due=new Date(new Date($json.slaCreatedAt).getTime()+$json.slaTargetHours*3600000); return [{ json: { ...$json, slaDueAt: due.toISOString() } }];`],
-      ['Calculate SLA Elapsed Time', `const elapsed=Math.max(0,(Date.now()-new Date($json.slaCreatedAt).getTime())/3600000); return [{ json: { ...$json, slaElapsedHours: Number(elapsed.toFixed(2)) } }];`],
-      ['Evaluate SLA State', `const breached=Date.now()>new Date($json.slaDueAt).getTime()&&!['Resolved','Closed'].includes($json.status); return [{ json: { ...$json, sla: { targetHours: $json.slaTargetHours, dueAt: $json.slaDueAt, elapsedHours: $json.slaElapsedHours, breached, monitoringMode: 'evaluated when workflow runs; add Schedule Trigger and database query for recurring monitoring' } } }];`],
-    ],
-  },
-  {
-    id: 'WF09', slug: 'audit-log', file: 'WF09_audit-log.json', title: 'Audit Log', next: null,
-    steps: [
-      ['Set Audit Event Type', `return [{ json: { ...$json, auditEventType: 'ticket.processed' } }];`],
-      ['Capture Audit Timestamp', `return [{ json: { ...$json, auditTimestamp: new Date().toISOString() } }];`],
-      ['Capture Ticket Identity', `return [{ json: { ...$json, auditTicket: { ticketId: $json.ticketId, status: $json.status, category: $json.category, priority: $json.priority } } }];`],
-      ['Redact Sensitive Fields', `const redacted={...$json}; for(const key of Object.keys(redacted)) if(/password|secret|token|otp/i.test(key)) redacted[key]='[REDACTED]'; return [{ json: redacted }];`],
-      ['Build Audit Record', `return [{ json: { ...$json, auditLog: { event: $json.auditEventType, ticketId: $json.ticketId, processedAt: $json.auditTimestamp, workflowTrace: $json.workflowTrace, status: $json.status } } }];`],
-    ],
-  },
 ];
 
 await mkdir(outDir, { recursive: true });
@@ -180,24 +150,6 @@ for (const workflow of workflows) {
     assignNode.parameters.jsCode = `const t=$json.classificationText; const allowed=['Security','Account & Access','Network','Hardware','Software','Other']; let category=allowed.includes($json.aiClassification?.category)?$json.aiClassification.category:'Other'; if(category==='Other'){ if($json._classifySecurity) category='Security'; else if($json._classifyAccount) category='Account & Access'; else if($json._classifyNetwork) category='Network'; else if($json._classifyHardware) category='Hardware'; else if(/install|application|software|crash|error|bug|program|app|windows|office|phần mềm/.test(t)) category='Software'; } return [{ json: { ...$json, category, categoryRationale: $json.aiClassification?.rationale || 'Rule-based fallback' } }];`;
   }
 
-  if (workflow.id === 'WF09') {
-    const buildIndex = nodes.findIndex((node) => node.name === 'Build Audit Record');
-    for (const node of nodes.slice(buildIndex + 1)) node.position[0] += 240;
-    nodes.splice(buildIndex + 1, 0, {
-      id: randomUUID(),
-      name: 'Save Audit to MongoDB',
-      type: 'n8n-nodes-base.mongoDb',
-      typeVersion: 1.1,
-      parameters: {
-        operation: 'insert',
-        collection: 'ticket_audit',
-        fields: 'ticketId,title,description,status,category,categoryRationale,aiClassification,priority,priorityReason,assignedTeam,assignmentQueue,assignmentReason,duplicateFingerprint,deduplication,suggestedResponse,alert,sla,workflowTrace,stepTrace,auditEventType,auditTimestamp,auditTicket,auditLog',
-        options: { useDotNotation: true },
-      },
-      position: [2160, 0],
-    });
-  }
-
   if (workflow.next) {
     addNode('Call Next Workflow', 'n8n-nodes-base.httpRequest', 4.2, {
       method: 'POST', url: `${baseUrl}${workflow.next}`, sendBody: true,
@@ -230,4 +182,5 @@ for (const workflow of workflows) {
   await writeFile(path.join(outDir, workflow.file), `${JSON.stringify(exported, null, 2)}\n`, 'utf8');
 }
 
-console.log(`Generated ${workflows.length} workflows; each has at least 12 nodes.`);
+console.log(`Generated ${workflows.length} original workflows.`);
+await import('./generate-n8n-workflows-7-9.mjs');

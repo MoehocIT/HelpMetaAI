@@ -43,7 +43,7 @@ export async function processTicket(ticketId: string) {
           ticketId: current.ticketId, title: current.title, description: current.description,
           category: current.category, priority: current.priority, assignedTeam: current.assignedTeam,
           assignedTo: current.assignedTo, aiReason: current.aiReason, aiSuggestion: current.aiSuggestion,
-          status: current.status, slaDueAt: current.slaDueAt,
+          status: current.status, createdAt: current.createdAt, slaDueAt: current.slaDueAt,
         }), signal: AbortSignal.timeout(10000),
       });
       if (!response.ok) throw new Error(`n8n HTTP ${response.status}`);

@@ -94,7 +94,7 @@ export async function GET(request: Request) {
         },
         { $sort: { _id: reportDays ? 1 : -1 } },
         ...(reportDays ? [] : [{ $limit: 12 }]),
-        ...(!reportDays ? [{ $sort: { _id: 1 } }] : []),
+        ...(!reportDays ? [{ $sort: { _id: 1 as const } }] : []),
       ]),
     ]);
 

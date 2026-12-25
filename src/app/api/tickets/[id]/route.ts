@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import connectDB, { isMongoConnectionError } from "../../../../lib/mongodb";
 import { getSessionUser } from "../../../../lib/auth";
-import Ticket from "../../../../models/Ticket";
+import Ticket, { type ITicket } from "../../../../models/Ticket";
+import User from "../../../../models/User";
+import { sendTicketStatusEmail, type StatusEmailResult } from "../../../../lib/status-email";
+
+export const maxDuration = 30;
 
 // Những trạng thái hợp lệ của ticket
 const ALLOWED_STATUSES = ["Open", "In Progress", "Resolved"] as const;
@@ -138,32 +142,74 @@ export async function PATCH(
     // 5. Cập nhật thời gian
     updateData.updatedAt = new Date();
 
-    // 6. Tìm ticket theo ticketId và cập nhật
-    const updatedTicket = await Ticket.findOneAndUpdate(
-      { ticketId: id },
-      {
-        $set: updateData,
-        $push: { history: {
-          action: "updated", actor: user.email, at: new Date(),
-          detail: Object.entries(updateData).filter(([key]) => key !== "updatedAt")
-            .map(([key, value]) => `${key}: ${value}`).join(", "),
-        } },
-      },
-      {
-        new: true,
-        runValidators: true,
+    // 6. Compare-and-swap trạng thái để tránh gửi email trùng khi PATCH đồng thời.
+    // Chỉ gửi thông báo cho lần cập nhật thật sự thay đổi trạng thái đã lưu.
+    let updatedTicket: ITicket | null = null;
+    let previousStatus: string | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = await Ticket.findOne({ ticketId: id }).select("status").lean() as { status?: string } | null;
+      if (!current) {
+        return NextResponse.json(
+          { success: false, error: "Không tìm thấy ticket." },
+          { status: 404 }
+        );
       }
-    );
+      previousStatus = current.status ?? "Open";
+      const filter = updateData.status === undefined
+        ? { ticketId: id }
+        : { ticketId: id, status: current.status ?? { $exists: false } };
 
-    // 7. Kiểm tra ticket có tồn tại hay không
+      updatedTicket = await Ticket.findOneAndUpdate(
+        filter,
+        {
+          $set: updateData,
+          $push: { history: {
+            action: "updated", actor: user.email, at: new Date(),
+            detail: Object.entries(updateData).filter(([key]) => key !== "updatedAt")
+              .map(([key, value]) => `${key}: ${value}`).join(", "),
+          } },
+        },
+        { new: true, runValidators: true }
+      );
+
+      if (updatedTicket) break;
+    }
+
     if (!updatedTicket) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "Không tìm thấy ticket.",
-        },
-        { status: 404 }
+        { success: false, error: "Ticket vừa thay đổi. Vui lòng tải lại và thử lại." },
+        { status: 409 }
       );
+    }
+
+    // 7. Gửi mail sau khi MongoDB đã lưu trạng thái thành công.
+    let emailNotification: StatusEmailResult = "unchanged";
+    if (updateData.status !== undefined && previousStatus !== updatedTicket.status) {
+      emailNotification = await sendTicketStatusEmail({
+        ticketId: updatedTicket.ticketId,
+        title: updatedTicket.title,
+        createdBy: updatedTicket.createdBy,
+        previousStatus: previousStatus ?? "Open",
+        status: updatedTicket.status,
+        changedAt: updatedTicket.updatedAt ?? new Date(),
+      }, async (id) => {
+        const reporter = await User.findById(id).select("email");
+        return reporter ? { email: reporter.email } : null;
+      });
+
+      const notificationHistory = {
+        action: `status_email_${emailNotification}`,
+        actor: "System",
+        at: new Date(),
+        detail: `${previousStatus} → ${updatedTicket.status}`,
+      };
+      try {
+        await Ticket.updateOne({ ticketId: id }, { $push: { history: notificationHistory } });
+        updatedTicket.history?.push(notificationHistory);
+      } catch {
+        // A failed audit write must not undo the already persisted status change.
+        console.warn("Could not record ticket status email result.");
+      }
     }
 
     // 8. Trả dữ liệu mới nhất về frontend
@@ -171,6 +217,7 @@ export async function PATCH(
       {
         success: true,
         message: "Cập nhật ticket thành công.",
+        emailNotification,
         data: updatedTicket,
       },
       { status: 200 }

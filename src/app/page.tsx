@@ -715,7 +715,13 @@ export default function Home() {
       }
 
       setRefreshTicketList((value) => value + 1);
-      notify("Đã cập nhật trạng thái ticket.");
+      const emailMessages: Record<string, string> = {
+        sent: "Đã cập nhật trạng thái và gửi email cho người báo cáo.",
+        failed: "Đã cập nhật trạng thái nhưng chưa xác nhận gửi email thành công. Kiểm tra n8n.",
+        skipped: "Đã cập nhật trạng thái. Không tìm thấy email hợp lệ của người báo cáo.",
+        disabled: "Đã cập nhật trạng thái. Chưa bật thông báo email.",
+      };
+      notify(emailMessages[String(result.emailNotification)] || "Đã cập nhật trạng thái ticket.");
     } catch (error) {
       setTickets(previousTickets);
       setSelectedTicket(previousSelectedTicket);
@@ -1921,7 +1927,12 @@ export default function Home() {
               <h3>Lịch sử ticket</h3>
               {selectedTicket.history?.length ? <ul>
                 {[...selectedTicket.history].reverse().map((entry, index) => <li key={index}>
-                  {new Date(entry.at).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" })} · {entry.actor} · {entry.action} {entry.detail || ""}
+                  {new Date(entry.at).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" })} · {entry.actor} · {({
+                    status_email_sent: "Email: SMTP đã chấp nhận",
+                    status_email_failed: "Email: Chưa xác nhận gửi thành công",
+                    status_email_skipped: "Email: Không tìm thấy người nhận",
+                    status_email_disabled: "Email: Chưa cấu hình",
+                  } as Record<string, string>)[entry.action] || entry.action} {entry.detail || ""}
                 </li>)}
               </ul> : <p className="ticket-detail-description">Chưa có lịch sử.</p>}
             </div>

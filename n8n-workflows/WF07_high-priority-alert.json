@@ -1,5 +1,5 @@
 {
-  "name": "WF07 - High Priority Alert",
+  "name": "WF07 - High Priority Alert & Status Email",
   "nodes": [
     {
       "parameters": {
@@ -20,14 +20,40 @@
     },
     {
       "parameters": {
-        "jsCode": "return [{json:{...$json,alert:{required:$json.priority==='High',sent:false,reason:$json.priority==='High'?'High-priority ticket requires notification configuration':'Priority does not require an alert'},workflowTrace:[...($json.workflowTrace??[]),'WF07']}}];"
+        "jsCode": "const source = $json.body && typeof $json.body === 'object' && !Array.isArray($json.body) ? $json.body : $json;\nconst { body: _body, headers: _headers, params: _params, query: _query, webhookUrl: _url, executionMode: _mode, ...ticket } = source;\nconst t = ticket;\nif (typeof t.ticketId !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(t.ticketId)) throw new Error('Invalid ticket ID');\nif (!['Open','In Progress','Resolved','Closed'].includes(t.status)) throw new Error('Invalid ticket status');\nif (!['Critical','High','Medium','Low'].includes(t.priority)) throw new Error('Invalid ticket priority');\nconst workflowTrace = Array.isArray(t.workflowTrace) ? t.workflowTrace.filter(x => typeof x === 'string' && /^WF0[1-9]$/.test(x)) : [];\nreturn [{ json: { ...t, workflowTrace: [...new Set(workflowTrace)] } }];"
       },
-      "id": "a6cb7e71-2772-4c6d-abe6-0ce17156b725",
-      "name": "Process Ticket",
+      "id": "45a86ed4-957b-4480-8ebb-dc5fefb226c2",
+      "name": "Normalize and Validate Ticket",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const active = !['Resolved','Closed'].includes($json.status);\nconst highPriority = active && ['Critical','High'].includes($json.priority);\nconst severity = $json.priority === 'Critical' ? 'critical' : $json.priority === 'High' ? 'high' : $json.priority === 'Medium' ? 'normal' : 'low';\nconst team = typeof $json.assignedTeam === 'string' && $json.assignedTeam.trim() ? $json.assignedTeam : 'IT Support';\nreturn [{ json: { ...$json, highPriority, alertSeverity: severity, alertRecipients: highPriority ? [team, 'IT on-call', 'Support lead'] : [] } }];"
+      },
+      "id": "ae7eb37b-9d72-4079-8a87-b5c51e57f444",
+      "name": "Evaluate Priority and Escalation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const required = $json.highPriority === true;\nconst message = required ? 'Ticket ' + $json.ticketId + ' | ' + $json.priority + ' | ' + String($json.title ?? '') : 'No escalation required';\nreturn [{ json: { ...$json, alert: { required, sent: false, severity: $json.alertSeverity, recipients: $json.alertRecipients, message, deliveryMode: required ? 'prepared' : 'not_required', evaluatedAt: new Date().toISOString() }, workflowTrace: [...new Set([...$json.workflowTrace, 'WF07'])] } }];"
+      },
+      "id": "a63df335-c340-4468-8722-ec3267e936e9",
+      "name": "Build Alert and Record Trace",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
         0
       ]
     },
@@ -40,15 +66,15 @@
         "rawContentType": "application/json",
         "body": "={{ JSON.stringify($json) }}",
         "options": {
-          "timeout": 10000
+          "timeout": 30000
         }
       },
-      "id": "f059a70d-ac86-4fda-b9b5-78abdf683a71",
+      "id": "0c6f2526-e8d3-4176-80f7-d02a5a319e2f",
       "name": "Call Next Workflow",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        500,
+        960,
         0
       ]
     },
@@ -60,13 +86,109 @@
           "responseCode": 200
         }
       },
-      "id": "f5e553ce-0d57-4aa4-801f-009ef02887a3",
-      "name": "Respond",
+      "id": "c1514590-65fc-4670-8f27-ec0ed64c87da",
+      "name": "Respond to Intake",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        760,
+        1200,
         0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-status-email",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "614df112-07a0-4d64-8091-3c07ffba4f4d",
+      "name": "Status Change Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        340
+      ],
+      "webhookId": "be087356-5ea5-46df-91b4-efaeb3bbaa66"
+    },
+    {
+      "parameters": {
+        "jsCode": "const change = $json.body;\nconst validStatus = x => typeof x === 'string' && ['Open','In Progress','Resolved'].includes(x);\nconst emailPattern = /^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$/i;\nif (!change || change.event !== 'ticket.status_changed'\n  || typeof change.ticketId !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(change.ticketId)\n  || typeof change.title !== 'string' || !change.title.trim() || change.title.length > 200\n  || !validStatus(change.previousStatus) || !validStatus(change.status) || change.previousStatus === change.status\n  || typeof change.recipientEmail !== 'string' || change.recipientEmail.length > 254 || !emailPattern.test(change.recipientEmail)\n  || typeof change.changedAt !== 'string' || !Number.isFinite(Date.parse(change.changedAt))) {\n  throw new Error('Invalid ticket status change');\n}\n// Whitelist fields; discard transport headers, auth token and unrelated ticket data.\nreturn [{ json: { ticketId: change.ticketId, title: change.title, previousStatus: change.previousStatus, status: change.status, changedAt: change.changedAt, recipientEmail: change.recipientEmail } }];"
+      },
+      "id": "1c38afe0-d18f-4dbb-8530-a4f104856271",
+      "name": "Validate Status Change",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const change = $json;\nconst labels = { Open: 'Đang mở', 'In Progress': 'Đang xử lý', Resolved: 'Đã xử lý' };\nconst resolved = change.status === 'Resolved';\nconst reopened = change.previousStatus === 'Resolved' && change.status !== 'Resolved';\nconst time = new Date(change.changedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium' });\nconst subject = '[HelpMateAI] ' + (resolved ? 'Sự cố đã được xử lý: ' : reopened ? 'Sự cố được mở lại: ' : 'Cập nhật trạng thái sự cố: ') + change.ticketId;\nconst text = [\n  'Xin chào,', '',\n  resolved ? 'Đội IT đã cập nhật sự cố bạn báo cáo sang trạng thái Đã xử lý.' : reopened ? 'Sự cố bạn báo cáo đã được mở lại.' : 'Trạng thái sự cố bạn báo cáo vừa được cập nhật.',\n  '', 'Mã ticket: ' + change.ticketId, 'Tiêu đề: ' + change.title,\n  'Trạng thái trước: ' + labels[change.previousStatus], 'Trạng thái mới: ' + labels[change.status],\n  'Thời gian cập nhật: ' + time, '',\n  resolved ? 'Vui lòng kiểm tra lại. Nếu sự cố vẫn tiếp diễn, hãy liên hệ bộ phận hỗ trợ IT và cung cấp mã ticket trên.' : 'Bạn có thể đăng nhập HelpMateAI để theo dõi tiến độ xử lý.',\n  '', 'Trân trọng,', 'Đội hỗ trợ IT - HelpMateAI', '(Email tự động.)',\n].join('\\n');\nreturn [{ json: { to: change.recipientEmail, subject, text } }];"
+      },
+      "id": "dcd40c09-9e9e-421b-8e78-1a1793f02c8d",
+      "name": "Compose Status Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "fromEmail": "HelpMateAI <sender@example.com>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f269192e-e054-44e4-8db2-228836b00dc1",
+      "name": "Send Email to Reporter",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        720,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const accepted = Array.isArray($json.accepted) && $json.accepted.length === 1;\nreturn [{ json: { sent: accepted } }];"
+      },
+      "id": "b57fb03a-bca7-4a3c-83c6-b6b1f2d353fa",
+      "name": "Confirm SMTP Acceptance",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "efe3d49d-8b27-499c-8d49-a4aa8472fc7b",
+      "name": "Respond to Status Email",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        340
       ]
     }
   ],
@@ -75,14 +197,36 @@
       "main": [
         [
           {
-            "node": "Process Ticket",
+            "node": "Normalize and Validate Ticket",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Process Ticket": {
+    "Normalize and Validate Ticket": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Priority and Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Priority and Escalation": {
+      "main": [
+        [
+          {
+            "node": "Build Alert and Record Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Alert and Record Trace": {
       "main": [
         [
           {
@@ -97,7 +241,62 @@
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Respond to Intake",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Change Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Status Change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Status Change": {
+      "main": [
+        [
+          {
+            "node": "Compose Status Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Status Email": {
+      "main": [
+        [
+          {
+            "node": "Send Email to Reporter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email to Reporter": {
+      "main": [
+        [
+          {
+            "node": "Confirm SMTP Acceptance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm SMTP Acceptance": {
+      "main": [
+        [
+          {
+            "node": "Respond to Status Email",
             "type": "main",
             "index": 0
           }
@@ -108,11 +307,13 @@
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "saveManualExecutions": true
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
   },
-  "versionId": "90966929-6219-47f0-9d9e-35a9dce4841b",
+  "versionId": "481a4c26-4f2a-4889-8101-e4bf0163cbe8",
   "meta": {
-    "templateCredsSetupCompleted": true
+    "templateCredsSetupCompleted": false
   },
   "tags": [
     {

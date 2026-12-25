@@ -1,6 +1,6 @@
 # HelpMate AI IT Helpdesk — bản kết hợp
 
-Dự án gồm giao diện Next.js, API quản lý ticket, MongoDB và 9 workflow n8n. Mỗi workflow có ít nhất 12 node/bước; chi tiết tại `n8n-workflows/README.md`.
+Dự án gồm giao diện Next.js, API quản lý ticket, MongoDB, 9 workflow n8n. WF01–WF06 được giữ nguyên; WF07, WF08, WF09 có đúng 12 node mỗi workflow (email trạng thái tích hợp trong WF07); chi tiết tại `n8n-workflows/README.md`.
 
 ## Yêu cầu
 - Node.js 20.9+ (khuyến nghị bản LTS)
@@ -55,7 +55,7 @@ Các workflow hiện được xuất ở trạng thái chưa kích hoạt. Hãy 
 - WF04 — Team Assignment
 - WF05 — Duplicate Detection
 - WF06 — Support Response
-- WF07 — High Priority Alert
+- WF07 — High Priority Alert & Status Email
 - WF08 — SLA Monitoring
 - WF09 — Audit Log
 
@@ -71,7 +71,7 @@ Các workflow hiện được xuất ở trạng thái chưa kích hoạt. Hãy 
 - Các ticket cũ chưa có hạn SLA hoặc lịch sử sẽ không tự có dữ liệu này. Có thể bổ sung bằng một lần chuyển đổi dữ liệu riêng.
 - API `GET /api/tickets`: lấy danh sách ticket.
 - API `POST /api/tickets`: tạo ticket và gọi webhook n8n nếu `N8N_WEBHOOK_URL` được cấu hình. Nếu Ollama chưa kết nối, hệ thống vẫn lưu ticket và phân loại dự phòng theo từ khóa; nội dung AI trong ticket cần được đội IT xác nhận.
-- API `PATCH /api/tickets/[id]`: cập nhật trạng thái ticket.
+- API `PATCH /api/tickets/[id]`: cập nhật trạng thái ticket và gọi webhook ticket-status-email của WF07 khi trạng thái thực sự thay đổi. Email gửi cho tài khoản đã tạo ticket; sự cố mail không làm mất cập nhật trạng thái. Xem [cấu hình email WF07](n8n-workflows/README.md#wf07--tự-động-gửi-email-khi-đổi-trạng-thái).
 - Trợ lý chat gọi Ollama qua API phía máy chủ. Ollama chạy trên máy cá nhân hoặc `localhost` không truy cập được từ Vercel; muốn chat AI hoạt động trên website, cần cấu hình `OLLAMA_BASE_URL` tới một dịch vụ Ollama có thể truy cập công khai hoặc thay bằng AI provider được host riêng.
 
 ## Triển khai trên Vercel
@@ -79,6 +79,7 @@ Các workflow hiện được xuất ở trạng thái chưa kích hoạt. Hãy 
 - Thêm `AUTH_SECRET` và redeploy. Không dùng mật khẩu mẫu hoặc secret đã commit công khai.
 - `OLLAMA_BASE_URL`, `OLLAMA_MODEL` và `N8N_WEBHOOK_URL` là tùy chọn; chỉ cấu hình URL mà môi trường Vercel có thể truy cập.
 - Nếu chưa cấu hình Ollama, chat AI sẽ báo chưa kết nối, nhưng chức năng tạo ticket vẫn hoạt động với phân loại dự phòng.
+- Để bật email đổi trạng thái, thêm `N8N_STATUS_EMAIL_WEBHOOK_URL` và `N8N_STATUS_EMAIL_WEBHOOK_SECRET` như hướng dẫn WF07, rồi redeploy. SMTP credential chỉ lưu trong n8n.
 
 ## Bảo mật
 File `.env.local` trong bản gốc có chứa thông tin kết nối cơ sở dữ liệu. Bản kết hợp này không kèm thông tin đó. Nếu thông tin đã được chia sẻ hoặc tải lên nơi công khai, hãy đổi mật khẩu database/thu hồi credential cũ và cập nhật URI mới trong `.env.local`.

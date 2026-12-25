@@ -20,14 +20,118 @@
     },
     {
       "parameters": {
-        "jsCode": "const hours={High:4,Medium:24,Low:72};\nconst created=new Date($json.createdAt??Date.now());\nconst due=new Date(created.getTime()+(hours[$json.priority]??24)*3600000);\nreturn [{json:{...$json,sla:{targetHours:hours[$json.priority]??24,dueAt:due.toISOString(),breached:Date.now()>due.getTime()},workflowTrace:[...($json.workflowTrace??[]),'WF08']}}];"
+        "jsCode": "const source = $json.body && typeof $json.body === 'object' && !Array.isArray($json.body) ? $json.body : $json;\nconst { body: _body, headers: _headers, params: _params, query: _query, webhookUrl: _url, executionMode: _mode, ...ticket } = source;\nreturn [{ json: ticket }];"
       },
-      "id": "46309679-bd00-4ce4-a63c-a3ddac41b35c",
-      "name": "Process Ticket",
+      "id": "d1e61f28-6264-4c29-81c2-b92e5b23eac2",
+      "name": "Normalize Input",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $json;\nif (typeof t.ticketId !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(t.ticketId)) throw new Error('Invalid ticket ID');\nif (!['Open','In Progress','Resolved','Closed'].includes(t.status)) throw new Error('Invalid ticket status');\nif (!['Critical','High','Medium','Low'].includes(t.priority)) throw new Error('Invalid ticket priority');\nconst workflowTrace = Array.isArray(t.workflowTrace) ? t.workflowTrace.filter(x => typeof x === 'string' && /^WF0[1-9]$/.test(x)) : [];\nreturn [{ json: { ...t, workflowTrace: [...new Set(workflowTrace)] } }];"
+      },
+      "id": "45010704-b067-4e6c-82b0-7becc68a99c2",
+      "name": "Validate Ticket Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const targets = { Critical: 1, High: 4, Medium: 24, Low: 72 };\nreturn [{ json: { ...$json, slaTargetHours: targets[$json.priority] } }];"
+      },
+      "id": "a6544ed9-4132-4a97-838d-cfa3e92ac1f3",
+      "name": "Set SLA Target",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $json.createdAt;\nconst parsed = typeof raw === 'string' ? Date.parse(raw) : NaN;\nreturn [{ json: { ...$json, slaCreatedAt: Number.isFinite(parsed) ? new Date(parsed).toISOString() : null } }];"
+      },
+      "id": "365d3eec-303d-41ac-8855-2e08d54db1dc",
+      "name": "Parse Creation Time",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const stored = typeof $json.slaDueAt === 'string' ? Date.parse($json.slaDueAt) : NaN;\nconst fallback = $json.slaCreatedAt ? Date.parse($json.slaCreatedAt) + $json.slaTargetHours * 3600000 : NaN;\nconst due = Number.isFinite(stored) ? stored : fallback;\nconst deadlineSource = Number.isFinite(stored) ? 'persisted' : Number.isFinite(fallback) ? 'calculated' : 'unavailable';\nreturn [{ json: { ...$json, slaDueAt: Number.isFinite(due) ? new Date(due).toISOString() : null, deadlineSource } }];"
+      },
+      "id": "4bef3373-3fba-45fa-8ba7-61b8490c4ae7",
+      "name": "Resolve SLA Deadline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = Date.now();\nconst elapsed = $json.slaCreatedAt ? Math.max(0, (now - Date.parse($json.slaCreatedAt)) / 3600000) : null;\nconst remaining = $json.slaDueAt ? (Date.parse($json.slaDueAt) - now) / 60000 : null;\nreturn [{ json: { ...$json, slaElapsedHours: elapsed === null ? null : Number(elapsed.toFixed(2)), remainingMinutes: remaining, slaCheckedAt: new Date(now).toISOString() } }];"
+      },
+      "id": "5ba49a17-9830-493d-870a-27a41fb13916",
+      "name": "Calculate SLA Time",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const closed = ['Resolved','Closed'].includes($json.status);\nconst remaining = $json.remainingMinutes;\nconst state = closed ? 'resolved' : remaining === null ? 'unknown' : remaining < 0 ? 'breached' : remaining <= 60 ? 'due_soon' : 'on_track';\nreturn [{ json: { ...$json, slaState: state } }];"
+      },
+      "id": "c96d8994-b880-4711-8574-d200ec6b1c7e",
+      "name": "Evaluate SLA State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { slaState: state, slaTargetHours: targetHours, slaCreatedAt: createdAt, slaDueAt: dueAt, deadlineSource, slaElapsedHours: elapsedHours, remainingMinutes, slaCheckedAt: checkedAt } = $json;\nreturn [{ json: { ...$json, sla: { targetHours, createdAt, dueAt, deadlineSource, elapsedHours, remainingMinutes: remainingMinutes === null ? null : Math.round(remainingMinutes), state, breached: state === 'breached', dueSoon: state === 'due_soon', checkedAt, monitoringMode: 'on_webhook' } } }];"
+      },
+      "id": "63851155-80ca-4fd4-878e-94a4b21020b1",
+      "name": "Build SLA Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { ...$json, workflowTrace: [...new Set([...($json.workflowTrace ?? []), 'WF08'])] } }];"
+      },
+      "id": "ac8f7917-9385-4f4b-8aec-3b8435428b04",
+      "name": "Append Workflow Trace",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
         0
       ]
     },
@@ -40,15 +144,15 @@
         "rawContentType": "application/json",
         "body": "={{ JSON.stringify($json) }}",
         "options": {
-          "timeout": 10000
+          "timeout": 30000
         }
       },
-      "id": "410e9d8d-c9f9-4b74-9643-531f8314469b",
+      "id": "9f7338ea-b094-4a74-8fe4-e8e76fd0361e",
       "name": "Call Next Workflow",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        500,
+        2400,
         0
       ]
     },
@@ -60,12 +164,12 @@
           "responseCode": 200
         }
       },
-      "id": "b2aaab7d-1124-4aa6-a17b-4fa4e51a624a",
-      "name": "Respond",
+      "id": "4cb4967d-61ca-4ae2-8193-17ca632a3df8",
+      "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        760,
+        2640,
         0
       ]
     }
@@ -75,14 +179,102 @@
       "main": [
         [
           {
-            "node": "Process Ticket",
+            "node": "Normalize Input",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Process Ticket": {
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Validate Ticket Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Ticket Context": {
+      "main": [
+        [
+          {
+            "node": "Set SLA Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set SLA Target": {
+      "main": [
+        [
+          {
+            "node": "Parse Creation Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Creation Time": {
+      "main": [
+        [
+          {
+            "node": "Resolve SLA Deadline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve SLA Deadline": {
+      "main": [
+        [
+          {
+            "node": "Calculate SLA Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate SLA Time": {
+      "main": [
+        [
+          {
+            "node": "Evaluate SLA State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate SLA State": {
+      "main": [
+        [
+          {
+            "node": "Build SLA Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build SLA Result": {
+      "main": [
+        [
+          {
+            "node": "Append Workflow Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Workflow Trace": {
       "main": [
         [
           {
@@ -97,7 +289,7 @@
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Respond to Webhook",
             "type": "main",
             "index": 0
           }
@@ -108,11 +300,13 @@
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "saveManualExecutions": true
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
   },
-  "versionId": "2e903e1f-bffc-4316-8428-66d9e4550496",
+  "versionId": "5b97b434-7542-4fd1-8f24-eaa281cfd376",
   "meta": {
-    "templateCredsSetupCompleted": true
+    "templateCredsSetupCompleted": false
   },
   "tags": [
     {

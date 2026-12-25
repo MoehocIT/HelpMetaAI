@@ -20,14 +20,136 @@
     },
     {
       "parameters": {
-        "jsCode": "return [{json:{...$json,auditLog:{event:'ticket.processed',ticketId:$json.ticketId,processedAt:new Date().toISOString(),workflowTrace:[...($json.workflowTrace??[]),'WF09']},processingComplete:true}}];"
+        "jsCode": "const source = $json.body && typeof $json.body === 'object' && !Array.isArray($json.body) ? $json.body : $json;\nconst { body: _body, headers: _headers, params: _params, query: _query, webhookUrl: _url, executionMode: _mode, ...ticket } = source;\nreturn [{ json: ticket }];"
       },
-      "id": "4dd06f9c-87e3-4117-b299-f0462aa6752a",
-      "name": "Process Ticket",
+      "id": "0b39f3a1-a3b5-461f-8254-2994ebad3b14",
+      "name": "Normalize Input",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $json;\nif (typeof t.ticketId !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(t.ticketId)) throw new Error('Invalid ticket ID');\nif (!['Open','In Progress','Resolved','Closed'].includes(t.status)) throw new Error('Invalid ticket status');\nif (!['Critical','High','Medium','Low'].includes(t.priority)) throw new Error('Invalid ticket priority');\nconst workflowTrace = Array.isArray(t.workflowTrace) ? t.workflowTrace.filter(x => typeof x === 'string' && /^WF0[1-9]$/.test(x)) : [];\nreturn [{ json: { ...t, workflowTrace: [...new Set(workflowTrace)] } }];"
+      },
+      "id": "cf2e922a-c2d9-40ac-8765-fa9aa3c6601c",
+      "name": "Validate Ticket Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { ...$json, auditEventType: 'ticket.processed', auditTimestamp: new Date().toISOString() } }];"
+      },
+      "id": "5ba50ee4-b166-4106-8679-b5b3bc450327",
+      "name": "Set Audit Event and Timestamp",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const allowedCategories = ['Security','Account & Access','Network','Hardware','Software','Other'];\nreturn [{ json: { ...$json, auditTicket: { ticketId: $json.ticketId, status: $json.status, category: allowedCategories.includes($json.category) ? $json.category : 'Other', priority: $json.priority } } }];"
+      },
+      "id": "a3aa1191-52f1-415d-8809-34772a68b804",
+      "name": "Capture Ticket Identity",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { ...$json, workflowTrace: [...new Set([...($json.workflowTrace ?? []), 'WF09'])] } }];"
+      },
+      "id": "cc4d7296-770b-4d64-88c2-5ec2eb02b2e9",
+      "name": "Append Workflow Trace",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sourceAlert = $json.alert ?? {};\nconst sourceSla = $json.sla ?? {};\nconst severity = ['critical','high','normal','low'].includes(sourceAlert.severity) ? sourceAlert.severity : 'unknown';\nconst state = ['resolved','unknown','breached','due_soon','on_track'].includes(sourceSla.state) ? sourceSla.state : 'unknown';\nconst dueAt = typeof sourceSla.dueAt === 'string' && Number.isFinite(Date.parse(sourceSla.dueAt)) ? new Date(sourceSla.dueAt).toISOString() : null;\nreturn [{ json: { ...$json, auditAlert: { required: sourceAlert.required === true, sent: sourceAlert.sent === true, severity }, auditSla: { state, dueAt, breached: state === 'breached', dueSoon: state === 'due_soon' } } }];"
+      },
+      "id": "14f02738-40a0-432e-8f2a-53455f78e21e",
+      "name": "Summarize Alert and SLA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { auditTicket: ticket, auditEventType: event, auditTimestamp: processedAt, workflowTrace, auditAlert: alert, auditSla: sla } = $json;\n// Allowlist only: no title, description, email, headers, AI response, OTP or secrets.\nreturn [{ json: { ticketId: ticket.ticketId, status: ticket.status, category: ticket.category, priority: ticket.priority, event, processedAt, workflowTrace, alert, sla } }];"
+      },
+      "id": "a4e2e1d6-4d19-44c5-84c9-8932ca3383cc",
+      "name": "Build Safe Audit Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "ticket_audit",
+        "fields": "ticketId,status,category,priority,event,processedAt,workflowTrace,alert,sla",
+        "options": {
+          "useDotNotation": false
+        }
+      },
+      "id": "e912cc65-e321-45b9-81b0-ca93261bf477",
+      "name": "Save Audit to MongoDB",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const auditId = $json.id ?? $json._id;\nif (!auditId || $json.error) throw new Error('MongoDB audit was not confirmed');\nreturn [{ json: { ...$json, auditId: String(auditId), auditSaved: true } }];"
+      },
+      "id": "8a5f7a47-b740-41f9-8621-e7df2b08a97e",
+      "name": "Verify Audit Write",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('Summarize Alert and SLA').first().json;\nconst { headers: _headers, body: _body, params: _params, query: _query, ..._unused } = source;\nconst result = {\n  ticketId: $json.ticketId, title: source.title, status: $json.status, category: $json.category, priority: $json.priority,\n  assignedTeam: source.assignedTeam, assignedTo: source.assignedTo, assignmentQueue: source.assignmentQueue,\n  deduplication: source.deduplication, suggestedResponse: source.suggestedResponse,\n  alert: source.alert, sla: source.sla, workflowTrace: $json.workflowTrace,\n  auditLog: { id: $json.auditId, event: $json.event, ticketId: $json.ticketId, processedAt: $json.processedAt, status: $json.status, workflowTrace: $json.workflowTrace, saved: true },\n  processingComplete: true, workflowResult: { workflow: 'WF09 - Audit Log', ticketId: $json.ticketId, processedAt: $json.processedAt, success: true },\n};\nreturn [{ json: result }];"
+      },
+      "id": "1f2ab6e6-bf5b-478e-841d-70a4304e32b6",
+      "name": "Build Result Envelope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
         0
       ]
     },
@@ -39,12 +161,12 @@
           "responseCode": 200
         }
       },
-      "id": "c4af94c6-4c6b-4079-8557-9a439552856f",
-      "name": "Respond",
+      "id": "a8207173-aaef-45f3-8d92-3d8cb13a2283",
+      "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        500,
+        2640,
         0
       ]
     }
@@ -54,18 +176,117 @@
       "main": [
         [
           {
-            "node": "Process Ticket",
+            "node": "Normalize Input",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Process Ticket": {
+    "Normalize Input": {
       "main": [
         [
           {
-            "node": "Respond",
+            "node": "Validate Ticket Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Ticket Context": {
+      "main": [
+        [
+          {
+            "node": "Set Audit Event and Timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Audit Event and Timestamp": {
+      "main": [
+        [
+          {
+            "node": "Capture Ticket Identity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture Ticket Identity": {
+      "main": [
+        [
+          {
+            "node": "Append Workflow Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Workflow Trace": {
+      "main": [
+        [
+          {
+            "node": "Summarize Alert and SLA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Alert and SLA": {
+      "main": [
+        [
+          {
+            "node": "Build Safe Audit Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Safe Audit Record": {
+      "main": [
+        [
+          {
+            "node": "Save Audit to MongoDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Audit to MongoDB": {
+      "main": [
+        [
+          {
+            "node": "Verify Audit Write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Audit Write": {
+      "main": [
+        [
+          {
+            "node": "Build Result Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Result Envelope": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
             "type": "main",
             "index": 0
           }
@@ -76,11 +297,13 @@
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "saveManualExecutions": true
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
   },
-  "versionId": "dbb71f02-3688-4720-bd15-bbc01d6a0de0",
+  "versionId": "4efe6262-3e09-4cb5-8404-34caab881f54",
   "meta": {
-    "templateCredsSetupCompleted": true
+    "templateCredsSetupCompleted": false
   },
   "tags": [
     {
