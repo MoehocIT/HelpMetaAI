@@ -13,6 +13,12 @@ export interface ITicket extends Document {
   createdBy?: string;
   createdAt: Date;
   updatedAt?: Date;
+  classificationState?: 'pending' | 'complete' | 'fallback';
+  webhookState?: 'disabled' | 'pending' | 'delivered' | 'failed';
+  webhookAttempts?: number;
+  assignedTo?: string;
+  slaDueAt?: Date;
+  history?: { action: string; actor: string; at: Date; detail?: string }[];
 }
 
 const TicketSchema: Schema = new Schema({
@@ -28,6 +34,12 @@ const TicketSchema: Schema = new Schema({
   createdBy: { type: String, index: true },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date },
+  classificationState: { type: String, enum: ['pending', 'complete', 'fallback'], default: 'fallback' },
+  webhookState: { type: String, enum: ['disabled', 'pending', 'delivered', 'failed'], default: 'disabled' },
+  webhookAttempts: { type: Number, default: 0 },
+  assignedTo: { type: String, maxlength: 120, default: '' },
+  slaDueAt: { type: Date, index: true },
+  history: { type: [{ _id: false, action: String, actor: String, at: Date, detail: String }], default: [] },
 });
 
 export default mongoose.models.Ticket || mongoose.model<ITicket>('Ticket', TicketSchema);

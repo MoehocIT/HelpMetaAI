@@ -61,6 +61,13 @@ export async function PATCH(
     // 4. Chỉ cho phép cập nhật những trường được chỉ định
     const updateData: Record<string, unknown> = {};
 
+    if (Object.prototype.hasOwnProperty.call(body, "assignedTo")) {
+      if (typeof body.assignedTo !== "string" || body.assignedTo.trim().length > 120) {
+        return NextResponse.json({ success: false, error: "Người phụ trách không hợp lệ." }, { status: 400 });
+      }
+      updateData.assignedTo = body.assignedTo.trim();
+    }
+
     if (Object.prototype.hasOwnProperty.call(body, "status")) {
       const status = body.status;
 
@@ -134,7 +141,14 @@ export async function PATCH(
     // 6. Tìm ticket theo ticketId và cập nhật
     const updatedTicket = await Ticket.findOneAndUpdate(
       { ticketId: id },
-      { $set: updateData },
+      {
+        $set: updateData,
+        $push: { history: {
+          action: "updated", actor: user.email, at: new Date(),
+          detail: Object.entries(updateData).filter(([key]) => key !== "updatedAt")
+            .map(([key, value]) => `${key}: ${value}`).join(", "),
+        } },
+      },
       {
         new: true,
         runValidators: true,

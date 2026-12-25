@@ -60,6 +60,15 @@ Các workflow hiện được xuất ở trạng thái chưa kích hoạt. Hãy 
 - WF09 — Audit Log
 
 ## Ghi chú chức năng
+
+### Quản lý xử lý ticket
+
+- Ticket được lưu ngay với phân loại theo từ khóa. Sau khi trả phản hồi, Next.js gọi Ollama và cập nhật kết quả nếu thành công.
+- Quản trị viên có thể nhập tên kỹ thuật viên trong chi tiết ticket. Các thay đổi được ghi vào lịch sử.
+- SLA tính từ lúc tạo ticket theo mức ưu tiên. Mức Critical là 1 giờ, High là 4 giờ, Medium là 24 giờ và Low là 72 giờ. Dashboard hiển thị số ticket quá hạn và đến hạn trong 1 giờ.
+- Sau khi phân loại, hệ thống gửi dữ liệu tới n8n nếu có `N8N_WEBHOOK_URL`. Trạng thái gửi được lưu trong ticket, hệ thống thử tối đa 3 lần. Quản trị viên có thể yêu cầu gửi lại khi thất bại.
+- Xử lý sau phản hồi phụ thuộc vào thời gian chạy mà hosting cho phép. Nếu tiến trình bị dừng, ticket có thể còn ở trạng thái chờ. Để bảo đảm xử lý khi triển khai quy mô lớn, cần bổ sung hàng đợi bền vững và lịch xử lý lại.
+- Các ticket cũ chưa có hạn SLA hoặc lịch sử sẽ không tự có dữ liệu này. Có thể bổ sung bằng một lần chuyển đổi dữ liệu riêng.
 - API `GET /api/tickets`: lấy danh sách ticket.
 - API `POST /api/tickets`: tạo ticket và gọi webhook n8n nếu `N8N_WEBHOOK_URL` được cấu hình. Nếu Ollama chưa kết nối, hệ thống vẫn lưu ticket và phân loại dự phòng theo từ khóa; nội dung AI trong ticket cần được đội IT xác nhận.
 - API `PATCH /api/tickets/[id]`: cập nhật trạng thái ticket.

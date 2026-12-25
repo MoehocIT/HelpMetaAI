@@ -26,6 +26,11 @@ type Ticket = {
   createdAt?: string;
   updatedAt?: string;
   updatedDate?: string;
+  assignedTo?: string;
+  slaDueAt?: string;
+  classificationState?: string;
+  webhookState?: string;
+  history?: { action: string; actor: string; at: string; detail?: string }[];
 };
 
 type ApiTicket = {
@@ -40,6 +45,11 @@ type ApiTicket = {
   status?: string;
   createdAt?: string;
   updatedAt?: string;
+  assignedTo?: string;
+  slaDueAt?: string;
+  classificationState?: string;
+  webhookState?: string;
+  history?: { action: string; actor: string; at: string; detail?: string }[];
 };
 
 type TicketSummary = {
@@ -48,6 +58,8 @@ type TicketSummary = {
   inProgress: number;
   resolved: number;
   urgent: number;
+  overdue: number;
+  dueSoon: number;
 };
 
 type TicketBreakdown = { _id: string; count: number }[];
@@ -90,6 +102,8 @@ const emptyTicketSummary: TicketSummary = {
   inProgress: 0,
   resolved: 0,
   urgent: 0,
+  overdue: 0,
+  dueSoon: 0,
 };
 
 type ChatMessage = {
@@ -267,6 +281,11 @@ function mapApiTicket(raw: ApiTicket): Ticket {
     aiReason: raw.aiReason || "",
     aiSuggestion: raw.aiSuggestion || "",
     createdAt: raw.createdAt,
+    assignedTo: raw.assignedTo,
+    slaDueAt: raw.slaDueAt,
+    classificationState: raw.classificationState,
+    webhookState: raw.webhookState,
+    history: raw.history,
   };
 }
 
@@ -500,6 +519,8 @@ export default function Home() {
         inProgress: Number(meta?.summary?.inProgress) || 0,
         resolved: Number(meta?.summary?.resolved) || 0,
         urgent: Number(meta?.summary?.urgent) || 0,
+        overdue: Number(meta?.summary?.overdue) || 0,
+        dueSoon: Number(meta?.summary?.dueSoon) || 0,
       });
       setTicketCategories(Array.isArray(meta?.summary?.categories) ? meta.summary.categories : []);
       setTicketPriorities(Array.isArray(meta?.summary?.priorities) ? meta.summary.priorities : []);
@@ -542,6 +563,14 @@ export default function Home() {
     if (!authChecked || !authUser) return;
     void loadTickets();
   }, [authChecked, authUser, loadTickets]);
+
+  useEffect(() => {
+    if (!authUser || (page !== "tickets" && page !== "overview")) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void loadTickets();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [authUser, page, loadTickets]);
 
   const visibleTickets = tickets;
 
@@ -600,7 +629,9 @@ export default function Home() {
       setRefreshTicketList((value) => value + 1);
 
       if (created?.ticketId) {
-        const classificationNote = result.classificationMode === "fallback"
+        const classificationNote = result.classificationMode === "pending"
+          ? " AI đang phân tích trong nền."
+          : result.classificationMode === "fallback"
           ? " AI chưa kết nối; hệ thống đã phân loại dự phòng theo từ khóa."
           : "";
         notify(
@@ -942,6 +973,12 @@ export default function Home() {
                 </button>
               )}
 
+              {(ticketSummary.overdue > 0 || ticketSummary.dueSoon > 0) && (
+                <div className="priority-alert">
+                  <span className="priority-alert-icon">◷</span>
+                  <span><strong>Theo dõi SLA</strong><small>{ticketSummary.overdue} ticket quá hạn · {ticketSummary.dueSoon} ticket đến hạn trong 1 giờ</small></span>
+                </div>
+              )}
               <div className="stats-grid">
                 <StatCard
                   label="Tổng ticket"
@@ -1833,6 +1870,61 @@ export default function Home() {
               </select> : <Status status={selectedTicket.status} />}
             </div>
 
+            <div className="ticket-detail-section">
+              <h3>Người phụ trách và SLA</h3>
+              <p className="ticket-detail-description">
+                Người phụ trách: {selectedTicket.assignedTo || "Chưa phân công"}<br />
+                Hạn xử lý: {selectedTicket.slaDueAt
+                  ? new Date(selectedTicket.slaDueAt).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" })
+                  : "Chưa xác định"}
+                {selectedTicket.slaDueAt && new Date(selectedTicket.slaDueAt).getTime() < Date.now() && selectedTicket.status !== "Resolved" ? " · Quá hạn" : ""}
+              </p>
+              {authUser.role === "admin" && <form onSubmit={async (event) => {
+                event.preventDefault();
+                const assignedTo = String(new FormData(event.currentTarget).get("assignedTo") || "").trim();
+                try {
+                  const response = await fetch(`/api/tickets/${encodeURIComponent(selectedTicket.id)}`, {
+                    method: "PATCH", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ assignedTo }),
+                  });
+                  const result = await readApiResponse(response);
+                  const updated = mapApiTicket(result.data as ApiTicket);
+                  setSelectedTicket(updated);
+                  setTickets(previous => previous.map(ticket => ticket.id === updated.id ? updated : ticket));
+                  notify("Đã cập nhật người phụ trách.");
+                } catch (error) {
+                  notify(getErrorMessage(error, "Không thể cập nhật người phụ trách."));
+                }
+              }}>
+                <input name="assignedTo" maxLength={120} defaultValue={selectedTicket.assignedTo || ""} placeholder="Tên kỹ thuật viên" />
+                <button className="secondary-button" type="submit">Lưu phân công</button>
+              </form>}
+            </div>
+            <div className="ticket-detail-section">
+              <h3>Trạng thái xử lý</h3>
+              <p className="ticket-detail-description">
+                AI: {selectedTicket.classificationState === "pending" ? "Đang phân tích" : selectedTicket.classificationState === "complete" ? "Đã phân tích" : "Phân loại dự phòng"}<br />
+                n8n: {({ pending: "Đang chờ", delivered: "Đã gửi", failed: "Gửi thất bại", disabled: "Chưa kết nối" } as Record<string, string>)[selectedTicket.webhookState || "disabled"]}
+              </p>
+              {authUser.role === "admin" && (selectedTicket.webhookState === "failed" || selectedTicket.classificationState === "pending" || selectedTicket.classificationState === "fallback") && <button
+                type="button" className="secondary-button" onClick={async () => {
+                  try {
+                    const response = await fetch(`/api/tickets/${encodeURIComponent(selectedTicket.id)}/retry`, { method: "POST" });
+                    await readApiResponse(response);
+                    notify("Đã yêu cầu xử lý lại ticket.");
+                    setRefreshTicketList(value => value + 1);
+                  } catch (error) { notify(getErrorMessage(error, "Không thể gửi lại.")); }
+                }}
+              >Xử lý lại</button>}
+            </div>
+            <div className="ticket-detail-section">
+              <h3>Lịch sử ticket</h3>
+              {selectedTicket.history?.length ? <ul>
+                {[...selectedTicket.history].reverse().map((entry, index) => <li key={index}>
+                  {new Date(entry.at).toLocaleString("vi-VN", { timeZone: "Asia/Bangkok" })} · {entry.actor} · {entry.action} {entry.detail || ""}
+                </li>)}
+              </ul> : <p className="ticket-detail-description">Chưa có lịch sử.</p>}
+            </div>
             <div className="ticket-detail-section">
               <h3>Mô tả sự cố</h3>
               <p className="ticket-detail-description">
