@@ -92,7 +92,7 @@ export async function GET(request: Request) {
             count: { $sum: 1 },
           },
         },
-        { $sort: { _id: reportDays ? 1 : -1 } },
+        { $sort: { _id: reportDays ? (1 as const) : (-1 as const) } },
         ...(reportDays ? [] : [{ $limit: 12 }]),
         ...(!reportDays ? [{ $sort: { _id: 1 as const } }] : []),
       ]),
