@@ -24,36 +24,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const payload = $json.body && typeof $json.body === 'object' ? { ...$json.body, ...$json } : $json;\nreturn [{ json: { ...payload, title: String(payload.title ?? '').trim(), description: String(payload.description ?? '').trim() } }];"
+        "jsCode": "let data = $json;\nconst step0 = (($json) => {\nconst payload = $json.body && typeof $json.body === 'object' ? { ...$json.body, ...$json } : $json;\nreturn [{ json: { ...payload, title: String(payload.title ?? '').trim(), description: String(payload.description ?? '').trim() } }];\n})(data);\ndata = step0[0].json;\nconst step1 = (($json) => {\nif (!$json.title || !$json.description) throw new Error('Ticket title and description are required');\nreturn [{ json: { ...$json, validation: { valid: true, checkedAt: new Date().toISOString() } } }];\n})(data);\ndata = step1[0].json;\nconst step2 = (($json) => {\nreturn [{ json: { ...$json, ticketId: String($json.ticketId ?? ('TCK-' + Date.now())), status: String($json.status ?? 'Open'), workflowTrace: Array.isArray($json.workflowTrace) ? $json.workflowTrace : [], stepTrace: Array.isArray($json.stepTrace) ? $json.stepTrace : [] } }];\n})(data);\ndata = step2[0].json;\nreturn [{ json: data }];"
       },
       "position": [
         240,
-        0
-      ]
-    },
-    {
-      "id": "67c34b5c-f8e6-4f95-aa0b-aa61f4da8d26",
-      "name": "Validate Required Fields",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "parameters": {
-        "jsCode": "if (!$json.title || !$json.description) throw new Error('Ticket title and description are required');\nreturn [{ json: { ...$json, validation: { valid: true, checkedAt: new Date().toISOString() } } }];"
-      },
-      "position": [
-        480,
-        0
-      ]
-    },
-    {
-      "id": "8916c325-094d-4f11-91c4-632d3a259fd7",
-      "name": "Normalize Ticket Metadata",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "parameters": {
-        "jsCode": "return [{ json: { ...$json, ticketId: String($json.ticketId ?? ('TCK-' + Date.now())), status: String($json.status ?? 'Open'), workflowTrace: Array.isArray($json.workflowTrace) ? $json.workflowTrace : [], stepTrace: Array.isArray($json.stepTrace) ? $json.stepTrace : [] } }];"
-      },
-      "position": [
-        720,
         0
       ]
     },
@@ -66,7 +40,7 @@
         "jsCode": "const text = ($json.title + ' ' + $json.description).toLowerCase(); return [{ json: { ...$json, classificationText: text } }];"
       },
       "position": [
-        960,
+        480,
         0
       ]
     },
@@ -87,7 +61,7 @@
         }
       },
       "position": [
-        1200,
+        720,
         0
       ]
     },
@@ -100,7 +74,7 @@
         "jsCode": "const source = $('Prepare Classification Text').item.json;\nconst allowed = ['Security','Account & Access','Network','Hardware','Software','Other'];\nlet result = {};\ntry { result = JSON.parse(String($json.response ?? '').trim()); } catch {}\nconst category = allowed.includes(result.category) ? result.category : 'Other';\nreturn [{ json: { ...source, aiClassification: { provider: 'ollama', model: String($json.model ?? 'llama3.2'), category, rationale: String(result.rationale ?? '') } } }];"
       },
       "position": [
-        1440,
+        960,
         0
       ]
     },
@@ -110,23 +84,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const t=$json.classificationText; const hit=/wifi|wi-fi|network|internet|vpn|router|lan|dns|mạng|wifi/.test(t); return [{ json: { ...$json, _classifyNetwork: hit } }];"
+        "jsCode": "let data = $json;\nconst step0 = (($json) => {\nconst t=$json.classificationText; const hit=/wifi|wi-fi|network|internet|vpn|router|lan|dns|mạng|wifi/.test(t); return [{ json: { ...$json, _classifyNetwork: hit } }];\n})(data);\ndata = step0[0].json;\nconst step1 = (($json) => {\nconst t=$json.classificationText; const hit=/laptop|computer|keyboard|mouse|monitor|printer|hardware|screen|máy tính|máy in/.test(t); return [{ json: { ...$json, _classifyHardware: hit } }];\n})(data);\ndata = step1[0].json;\nreturn [{ json: data }];"
       },
       "position": [
-        1680,
-        0
-      ]
-    },
-    {
-      "id": "aa3936c3-ec76-4cb3-b9f3-e4542ad8fea0",
-      "name": "Match Hardware Signals",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const t=$json.classificationText; const hit=/laptop|computer|keyboard|mouse|monitor|printer|hardware|screen|máy tính|máy in/.test(t); return [{ json: { ...$json, _classifyHardware: hit } }];"
-      },
-      "position": [
-        1920,
+        1200,
         0
       ]
     },
@@ -139,7 +100,7 @@
         "jsCode": "const t=$json.classificationText; const security=/phishing|malware|virus|hacked|breach|mã độc|lừa đảo|bị xâm nhập/.test(t); const account=/login|password|account|access|đăng nhập|mật khẩu|tài khoản|quyền truy cập/.test(t); return [{ json: { ...$json, _classifySecurity: security, _classifyAccount: account } }];"
       },
       "position": [
-        2160,
+        1440,
         0
       ]
     },
@@ -152,7 +113,7 @@
         "jsCode": "const t=$json.classificationText; const allowed=['Security','Account & Access','Network','Hardware','Software','Other']; let category=allowed.includes($json.aiClassification?.category)?$json.aiClassification.category:'Other'; if(category==='Other'){ if($json._classifySecurity) category='Security'; else if($json._classifyAccount) category='Account & Access'; else if($json._classifyNetwork) category='Network'; else if($json._classifyHardware) category='Hardware'; else if(/install|application|software|crash|error|bug|program|app|windows|office|phần mềm/.test(t)) category='Software'; } return [{ json: { ...$json, category, categoryRationale: $json.aiClassification?.rationale || 'Rule-based fallback' } }];"
       },
       "position": [
-        2400,
+        1680,
         0
       ]
     },
@@ -165,7 +126,7 @@
         "jsCode": "const workflowId = $workflow.name.match(/^WF\\d+/)?.[0] ?? 'WF';\nreturn [{ json: { ...$json, workflowTrace: [...new Set([...($json.workflowTrace ?? []), workflowId])], stepTrace: [...($json.stepTrace ?? []), 'workflow-complete'] } }];"
       },
       "position": [
-        2640,
+        1920,
         0
       ]
     },
@@ -178,7 +139,7 @@
         "jsCode": "return [{ json: { ...$json, workflowResult: { workflow: $workflow.name, ticketId: $json.ticketId, processedAt: new Date().toISOString(), success: true } } }];"
       },
       "position": [
-        2880,
+        2160,
         0
       ]
     },
@@ -199,7 +160,7 @@
         }
       },
       "position": [
-        2640,
+        2400,
         0
       ]
     },
@@ -216,7 +177,7 @@
         }
       },
       "position": [
-        2880,
+        2640,
         0
       ]
     }
@@ -234,28 +195,6 @@
       ]
     },
     "Normalize Input": {
-      "main": [
-        [
-          {
-            "node": "Validate Required Fields",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Validate Required Fields": {
-      "main": [
-        [
-          {
-            "node": "Normalize Ticket Metadata",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Normalize Ticket Metadata": {
       "main": [
         [
           {
@@ -300,17 +239,6 @@
       ]
     },
     "Match Network Signals": {
-      "main": [
-        [
-          {
-            "node": "Match Hardware Signals",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Match Hardware Signals": {
       "main": [
         [
           {

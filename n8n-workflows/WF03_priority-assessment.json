@@ -76,23 +76,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const risk=/security breach|phishing|malware|data loss|ransomware|mất dữ liệu|mã độc|bị xâm nhập/.test($json.impactText); return [{ json: { ...$json, prioritySignals: { ...($json.prioritySignals ?? {}), securityOrDataRisk: risk } } }];"
+        "jsCode": "let data = $json;\nconst step0 = (($json) => {\nconst risk=/security breach|phishing|malware|data loss|ransomware|mất dữ liệu|mã độc|bị xâm nhập/.test($json.impactText); return [{ json: { ...$json, prioritySignals: { ...($json.prioritySignals ?? {}), securityOrDataRisk: risk } } }];\n})(data);\ndata = step0[0].json;\nconst step1 = (($json) => {\nconst outage=/production down|all users|outage|service unavailable|toàn bộ|ngừng hoạt động/.test($json.impactText); return [{ json: { ...$json, prioritySignals: { ...$json.prioritySignals, outage } } }];\n})(data);\ndata = step1[0].json;\nreturn [{ json: data }];"
       },
       "position": [
         1200,
-        0
-      ]
-    },
-    {
-      "id": "b0934fb3-4485-47b9-a3d8-dd8fc72a304f",
-      "name": "Detect Service Outage",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const outage=/production down|all users|outage|service unavailable|toàn bộ|ngừng hoạt động/.test($json.impactText); return [{ json: { ...$json, prioritySignals: { ...$json.prioritySignals, outage } } }];"
-      },
-      "position": [
-        1440,
         0
       ]
     },
@@ -105,7 +92,7 @@
         "jsCode": "const stopped=/cannot work|work stopped|business critical|không thể làm việc|dừng công việc/.test($json.impactText); return [{ json: { ...$json, prioritySignals: { ...$json.prioritySignals, workStoppage: stopped } } }];"
       },
       "position": [
-        1680,
+        1440,
         0
       ]
     },
@@ -118,7 +105,7 @@
         "jsCode": "let priority='Medium'; if($json.prioritySignals.securityOrDataRisk||$json.prioritySignals.outage||$json.prioritySignals.workStoppage||/urgent|critical|khẩn cấp/.test($json.impactText)) priority='High'; else if(/minor|question|how to|low impact|hỏi cách|không gấp/.test($json.impactText)) priority='Low'; return [{ json: { ...$json, priority, priorityReason: priority==='High'?'Critical impact or security signal detected':'Priority estimated from ticket text; verify with support staff' } }];"
       },
       "position": [
-        1920,
+        1680,
         0
       ]
     },
@@ -131,7 +118,7 @@
         "jsCode": "const workflowId = $workflow.name.match(/^WF\\d+/)?.[0] ?? 'WF';\nreturn [{ json: { ...$json, workflowTrace: [...new Set([...($json.workflowTrace ?? []), workflowId])], stepTrace: [...($json.stepTrace ?? []), 'workflow-complete'] } }];"
       },
       "position": [
-        2160,
+        1920,
         0
       ]
     },
@@ -144,7 +131,7 @@
         "jsCode": "return [{ json: { ...$json, workflowResult: { workflow: $workflow.name, ticketId: $json.ticketId, processedAt: new Date().toISOString(), success: true } } }];"
       },
       "position": [
-        2400,
+        2160,
         0
       ]
     },
@@ -165,7 +152,7 @@
         }
       },
       "position": [
-        2640,
+        2400,
         0
       ]
     },
@@ -182,7 +169,7 @@
         }
       },
       "position": [
-        2880,
+        2640,
         0
       ]
     }
@@ -244,17 +231,6 @@
       ]
     },
     "Detect Security or Data Risk": {
-      "main": [
-        [
-          {
-            "node": "Detect Service Outage",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Detect Service Outage": {
       "main": [
         [
           {

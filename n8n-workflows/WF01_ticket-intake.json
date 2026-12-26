@@ -24,23 +24,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const payload = $json.body && typeof $json.body === 'object' ? { ...$json.body, ...$json } : $json;\nreturn [{ json: { ...payload, title: String(payload.title ?? '').trim(), description: String(payload.description ?? '').trim() } }];"
+        "jsCode": "let data = $json;\nconst step0 = (($json) => {\nconst payload = $json.body && typeof $json.body === 'object' ? { ...$json.body, ...$json } : $json;\nreturn [{ json: { ...payload, title: String(payload.title ?? '').trim(), description: String(payload.description ?? '').trim() } }];\n})(data);\ndata = step0[0].json;\nconst step1 = (($json) => {\nif (!$json.title || !$json.description) throw new Error('Ticket title and description are required');\nreturn [{ json: { ...$json, validation: { valid: true, checkedAt: new Date().toISOString() } } }];\n})(data);\ndata = step1[0].json;\nreturn [{ json: data }];"
       },
       "position": [
         240,
-        0
-      ]
-    },
-    {
-      "id": "3479e181-e8de-4123-b2eb-e3a3ff940a4c",
-      "name": "Validate Required Fields",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "parameters": {
-        "jsCode": "if (!$json.title || !$json.description) throw new Error('Ticket title and description are required');\nreturn [{ json: { ...$json, validation: { valid: true, checkedAt: new Date().toISOString() } } }];"
-      },
-      "position": [
-        480,
         0
       ]
     },
@@ -53,7 +40,7 @@
         "jsCode": "return [{ json: { ...$json, ticketId: String($json.ticketId ?? ('TCK-' + Date.now())), status: String($json.status ?? 'Open'), workflowTrace: Array.isArray($json.workflowTrace) ? $json.workflowTrace : [], stepTrace: Array.isArray($json.stepTrace) ? $json.stepTrace : [] } }];"
       },
       "position": [
-        720,
+        480,
         0
       ]
     },
@@ -66,7 +53,7 @@
         "jsCode": "return [{ json: { ...$json, ticketId: String($json.ticketId || ('TCK-' + Date.now())) } }];"
       },
       "position": [
-        960,
+        720,
         0
       ]
     },
@@ -79,7 +66,7 @@
         "jsCode": "return [{ json: { ...$json, createdAt: $json.createdAt || new Date().toISOString() } }];"
       },
       "position": [
-        1200,
+        960,
         0
       ]
     },
@@ -92,7 +79,7 @@
         "jsCode": "return [{ json: { ...$json, source: $json.source || 'helpdeskai' } }];"
       },
       "position": [
-        1440,
+        1200,
         0
       ]
     },
@@ -105,7 +92,7 @@
         "jsCode": "return [{ json: { ...$json, status: $json.status || 'Open' } }];"
       },
       "position": [
-        1680,
+        1440,
         0
       ]
     },
@@ -118,7 +105,7 @@
         "jsCode": "return [{ json: { ...$json, intake: { accepted: true, titleLength: $json.title.length, descriptionLength: $json.description.length } } }];"
       },
       "position": [
-        1920,
+        1680,
         0
       ]
     },
@@ -131,7 +118,7 @@
         "jsCode": "const workflowId = $workflow.name.match(/^WF\\d+/)?.[0] ?? 'WF';\nreturn [{ json: { ...$json, workflowTrace: [...new Set([...($json.workflowTrace ?? []), workflowId])], stepTrace: [...($json.stepTrace ?? []), 'workflow-complete'] } }];"
       },
       "position": [
-        2160,
+        1920,
         0
       ]
     },
@@ -144,7 +131,7 @@
         "jsCode": "return [{ json: { ...$json, workflowResult: { workflow: $workflow.name, ticketId: $json.ticketId, processedAt: new Date().toISOString(), success: true } } }];"
       },
       "position": [
-        2400,
+        2160,
         0
       ]
     },
@@ -165,7 +152,7 @@
         }
       },
       "position": [
-        2640,
+        2400,
         0
       ]
     },
@@ -182,7 +169,7 @@
         }
       },
       "position": [
-        2880,
+        2640,
         0
       ]
     }
@@ -200,17 +187,6 @@
       ]
     },
     "Normalize Input": {
-      "main": [
-        [
-          {
-            "node": "Validate Required Fields",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Validate Required Fields": {
       "main": [
         [
           {
